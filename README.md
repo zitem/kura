@@ -7,6 +7,7 @@
 ```powershell
 kura in  D:\f F:\     # move D:\f to F:\f and leave a junction at D:\f
 kura ls               # what is archived, and is it healthy?
+kura mv  F:\f G:\     # later: move the archive to another drive (or: kura mv D:\f E:\f moves the folder)
 kura out D:\f         # bring it back
 ```
 
@@ -41,7 +42,10 @@ From source (needs the .NET 11 SDK and the Visual Studio C++ build tools): `./sc
 kura in <folder> <destination>   Archive <folder> to <destination> and leave a junction.
                                  If <destination> is an existing folder, <folder> goes inside it.
 kura out <folder>                Bring an archived folder back and delete the archive copy.
-kura abort <folder>              Undo an unfinished 'in' or 'out'.
+kura mv <folder> <new place>     Move the folder (its junction); the data stays in the archive.
+kura mv <archive> <new place>    Move the archive copy (same drive: rename; another drive: copy,
+                                 verify, switch the junction, delete the old copy).
+kura abort <folder>              Undo an unfinished 'in', 'out' or 'mv'.
 kura ls                          List archived folders.
 kura check [<folder>]            Check links and archive drives (--full also scans the archive).
 
@@ -65,6 +69,20 @@ Every command shows its plan and asks before changing anything.
 5. Deletes `D:\f.kura-xxxxxxxx.old`.
 
 `kura out D:\f` is the mirror image: copy back to `D:\f.kura-xxxxxxxx.new`, remove the junction, copy what changed, verify, rename into place, delete `F:\f`.
+
+### Moving things later: `kura mv`
+
+Like `mv`, the first path says what moves, and an existing folder as the new place means "inside it":
+
+```powershell
+kura mv D:\f E:\work\      # the folder moves to E:\work\f: only the junction, the data stays in F:\f
+kura mv F:\f G:\           # the archive moves to G:\f; D:\f works as before afterwards
+kura mv F:\f F:\old\       # within one drive the archive is just renamed
+```
+
+- **Moving the folder** creates the new junction, checks that it reaches the archive, then removes the old one. If you already moved the junction yourself (say, in Explorer), `kura mv` only updates its record.
+- **Moving the archive** within a drive is a rename plus a new junction. To another drive it is the `kura in` procedure with the old archive as the source: copy, rename the old copy aside, copy what changed, verify, point the junction to the new copy, delete the old one. No free space is needed on the folder's own drive, and the folder can't be used only between that rename and the new junction.
+- Interrupted? Run the same command again (or just `kura mv <path>`) to resume, or `kura abort <folder>` to undo.
 
 ### When the folder is "in use"
 

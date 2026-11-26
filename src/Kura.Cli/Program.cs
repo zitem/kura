@@ -103,6 +103,9 @@ internal static class Program
             case "out":
                 Expect(a, 1, 1, "kura out <folder>");
                 return Report(engine.Out(a.Paths[0], ct), ui);
+            case "mv" or "move":
+                Expect(a, 1, 2, "kura mv <path> <new place>");
+                return Report(engine.Mv(a.Paths[0], a.Paths.ElementAtOrDefault(1), ct), ui);
             case "abort":
                 Expect(a, 1, 1, "kura abort <folder>");
                 return Report(engine.Abort(a.Paths[0], ct), ui);
@@ -148,7 +151,7 @@ internal static class Program
             ui.Info(T("Nothing is archived.", "退避中のものはありません。"));
             return ExitCode.Ok;
         }
-        string Row(string a, string b, string c, string d, string e) => $"{a,-4} {b,-12} {c,10}  {d,-30} {e}";
+        string Row(string a, string b, string c, string d, string e) => $"{a,-4} {b,-15} {c,10}  {d,-30} {e}";
         Console.WriteLine(Row("", T("STATE", "状態"), T("SIZE", "サイズ"), T("FOLDER", "フォルダ"), T("ARCHIVE", "退避先")));
         foreach (var s in list)
         {
@@ -185,7 +188,11 @@ internal static class Program
           kura in <folder> <destination>   Archive <folder> to <destination> and leave a junction.
                                            If <destination> is an existing folder, <folder> goes inside it.
           kura out <folder>                Bring an archived folder back and delete the archive copy.
-          kura abort <folder>              Undo an unfinished 'in' or 'out'.
+          kura mv <folder> <new place>     Move the folder (its junction); the data stays in the archive.
+          kura mv <archive> <new place>    Move the archive copy (same drive: rename; another drive:
+                                           copy, verify, switch the junction, delete the old copy).
+                                           As with in, an existing folder as <new place> means "inside it".
+          kura abort <folder>              Undo an unfinished 'in', 'out' or 'mv'.
           kura ls                          List archived folders.
           kura check [<folder>]            Check links and archive drives.
 
@@ -209,7 +216,11 @@ internal static class Program
           kura in <フォルダ> <退避先>   <フォルダ> を <退避先> へ移し、元の場所にジャンクションを残す。
                                        <退避先> が既存のフォルダなら、その中に入れる。
           kura out <フォルダ>          退避したフォルダを元に戻し、退避先のコピーを削除する。
-          kura abort <フォルダ>        途中で止まった in / out を取り消す。
+          kura mv <フォルダ> <移動先>  フォルダ（ジャンクション）を移す。中身は退避先のまま。
+          kura mv <退避先> <移動先>    退避先の中身を移す（同じドライブなら改名、別のドライブなら
+                                       コピー → 照合 → ジャンクション付け替え → 古いコピーを削除）。
+                                       in と同じく、<移動先> が既存のフォルダならその中に入れる。
+          kura abort <フォルダ>        途中で止まった in / out / mv を取り消す。
           kura ls                      退避中のフォルダを一覧する。
           kura check [<フォルダ>]      リンクと退避先ドライブを確認する。
 

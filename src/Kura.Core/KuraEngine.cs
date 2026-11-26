@@ -16,7 +16,7 @@ namespace Kura;
 /// renamed, which Windows refuses while any program has a file open inside it — so no program can keep
 /// writing into the copy that is about to be deleted.
 /// </summary>
-public sealed class KuraEngine
+public sealed partial class KuraEngine
 {
     readonly EntryStore _store;
     readonly IKuraUi _ui;
@@ -59,9 +59,16 @@ public sealed class KuraEngine
         if (existing is not null)
         {
             RequireNotAborting(existing);
+            RequireNotMoving(existing);
             if (existing.State == S.Archived)
+            {
+                string? archived = TryArchivePath(existing);
+                string moveHint = destArg is not null && archived is not null && !MatchesDestination(archived, destArg, home)
+                    ? "\n" + T($"To move the archive there instead: kura mv {archived} {destArg}", $"退避先をそこへ移すなら: kura mv {archived} {destArg}")
+                    : "";
                 throw new KuraException(T($"{home} is already archived ({ArchiveDisplay(existing)}). Use 'kura out' to bring it back.",
-                                          $"{home} は退避済みです（{ArchiveDisplay(existing)}）。戻すには 'kura out' を使います。"));
+                                          $"{home} は退避済みです（{ArchiveDisplay(existing)}）。戻すには 'kura out' を使います。") + moveHint);
+            }
             if (existing.IsRestoring)
                 throw new KuraException(T($"'kura out {home}' is unfinished. Run it again to finish, or 'kura abort {home}'.",
                                           $"'kura out {home}' が途中です。もう一度実行して完了させるか、'kura abort {home}' で取り消してください。"));
@@ -152,15 +159,8 @@ public sealed class KuraEngine
         if (Fs.IsSameOrUnder(archive, home))
             throw new KuraException(T("The destination is inside the folder being archived.", "退避先が、退避するフォルダの中にあります。"));
 
-        foreach (var other in _store.LoadActive())
-        {
-            if (Fs.IsSameOrUnder(home, other.HomePath) || Fs.IsSameOrUnder(other.HomePath, home))
-                throw new KuraException(T($"{home} overlaps {other.HomePath}, which kura already manages.",
-                                          $"{home} は kura が管理中の {other.HomePath} と重なっています。"));
-            if (TryArchivePath(other) is { } otherArchive &&
-                (Fs.IsSameOrUnder(archive, otherArchive) || Fs.IsSameOrUnder(otherArchive, archive) || Fs.IsSameOrUnder(home, otherArchive)))
-                throw new KuraException(T($"{archive} overlaps the archive {otherArchive}.", $"{archive} は退避先 {otherArchive} と重なっています。"));
-        }
+        // Also catches another entry's archive inside the folder being archived (it would be copied and deleted).
+        RequireNoOverlap(null, home, archive);
 
         string id = Guid.NewGuid().ToString("N");
         foreach (string reserved in new[] { $"{home}.kura-{id[..8]}.old", $"{home}.kura-{id[..8]}.new", $"{archive}.kura-{id[..8]}.restoring" })
@@ -355,6 +355,7 @@ public sealed class KuraEngine
         var e = _store.FindByHome(home)
             ?? throw new KuraException(T($"{home} is not managed by kura ('kura ls' lists what is).", $"{home} は kura の管理対象ではありません（'kura ls' で一覧できます）。"));
         RequireNotAborting(e);
+        RequireNotMoving(e);
         if (e.IsArchiving)
             throw new KuraException(T($"'kura in {home}' is unfinished. Run it again to finish, or 'kura abort {home}' to undo it.",
                                       $"'kura in {home}' が途中です。もう一度実行して完了させるか、'kura abort {home}' で取り消してください。"));
@@ -573,9 +574,10 @@ public sealed class KuraEngine
     public Outcome Abort(string homeArg, CancellationToken ct = default)
     {
         using var _ = _store.AcquireLock();
-        string home = Fs.Normalize(homeArg);
-        var e = _store.FindByHome(home)
-            ?? throw new KuraException(T($"{home} is not managed by kura.", $"{home} は kura の管理対象ではありません。"));
+        string path = Fs.Normalize(homeArg);
+        var e = FindEntry(path) // the folder's path, or its archive path
+            ?? throw new KuraException(T($"{path} is not managed by kura.", $"{path} は kura の管理対象ではありません。"));
+        string home = e.HomePath;
         if (!e.Aborting)
         {
             // A first abort: the state must make sense and must still be undoable.
@@ -583,6 +585,7 @@ public sealed class KuraEngine
             {
                 if (e.IsArchiving) ReconcileIn(e);
                 else if (e.IsRestoring) ReconcileOut(e);
+                else if (e.State is >= S.MovePlanned and <= S.MoveLinked) ReconcileMove(e);
             }
             catch (Exception x) { throw Interrupted(e, x, null); }
 
@@ -594,16 +597,26 @@ public sealed class KuraEngine
                                 $"ジャンクションは作成済みです。'kura in {home}' で完了させてから 'kura out' を使ってください。"),
                 S.OutPlaced => T($"The files are already back; finish with 'kura out {home}'.",
                                  $"ファイルはすでに戻っています。'kura out {home}' で完了させてください。"),
+                S.MoveLinked => T($"The junction already leads to the new archive; finish with '{MvCommand(e)}' (and move it back with 'kura mv' if you like).",
+                                  $"ジャンクションはすでに新しい退避先を指しています。'{MvCommand(e)}' で完了させてください（戻したければその後 'kura mv' で移せます）。"),
                 _ => null,
             };
             if (refusal is not null) throw new KuraException(refusal);
         }
 
-        _ui.Info(e.IsArchiving
-            ? T($"Undo 'kura in': put {home} back in place and delete the partial archive copy.",
-                $"'kura in' を取り消します: {home} を元の状態に戻し、途中までの退避先のコピーを削除します。")
-            : T($"Undo 'kura out': put the archive folder and the junction at {home} back, and delete the partial copy {e.NewStagingPath}.",
-                $"'kura out' を取り消します: 退避先フォルダと {home} のジャンクションを元に戻し、途中までのコピー {e.NewStagingPath} を削除します。"));
+        _ui.Info(e.State switch
+        {
+            _ when e.IsArchiving => T($"Undo 'kura in': put {home} back in place and delete the partial archive copy.",
+                                      $"'kura in' を取り消します: {home} を元の状態に戻し、途中までの退避先のコピーを削除します。"),
+            _ when e.IsRestoring => T($"Undo 'kura out': put the archive folder and the junction at {home} back, and delete the partial copy {e.NewStagingPath}.",
+                                      $"'kura out' を取り消します: 退避先フォルダと {home} のジャンクションを元に戻し、途中までのコピー {e.NewStagingPath} を削除します。"),
+            S.LinkMoving => T($"Undo 'kura mv': keep the junction at {home} and remove the one at {e.NewHomePath}.",
+                              $"'kura mv' を取り消します: ジャンクションは {home} のままにし、{e.NewHomePath} のものを削除します。"),
+            S.ArchiveRenaming => T($"Undo 'kura mv': give the archive folder its old name back and point {home} to it again.",
+                                   $"'kura mv' を取り消します: 退避先フォルダを元の名前に戻し、{home} のジャンクションも元に戻します。"),
+            _ => T($"Undo 'kura mv': put the old archive folder and the junction at {home} back, and delete the partial copy {MoveDestination(e)}.",
+                   $"'kura mv' を取り消します: 古い退避先フォルダと {home} のジャンクションを元に戻し、途中までのコピー {MoveDestination(e)} を削除します。"),
+        });
         if (_opt.DryRun) return Outcome.DryRun;
         if (!_opt.Yes && !_ui.Confirm(T("Proceed?", "実行しますか？"))) return Outcome.Declined;
 
@@ -615,7 +628,11 @@ public sealed class KuraEngine
                 _store.Save(e, "abort started");
             }
             if (e.IsArchiving) AbortIn(e, ct);
-            else AbortOut(e, ct);
+            else if (e.IsRestoring) AbortOut(e, ct);
+            else if (e.State == S.LinkMoving) AbortLinkMove(e);
+            else if (e.State == S.ArchiveRenaming) AbortArchiveRename(e);
+            else if (e.IsMoving) AbortArchiveMove(e, ct);
+            else throw new InvalidOperationException($"nothing to abort in state {e.State}");
         }
         catch (Exception x) { throw Interrupted(e, x, $"kura abort {home}"); }
         return Outcome.Done;
@@ -740,8 +757,11 @@ public sealed class KuraEngine
         if (e.State != S.Archived)
             problems.Add(e.Aborting
                 ? T($"an abort was interrupted: run 'kura abort {e.HomePath}' again", $"取り消しが途中で止まっています。もう一度 'kura abort {e.HomePath}' を実行してください")
-                : T($"unfinished operation ({e.State}): run the same command again to resume, or 'kura abort {e.HomePath}'",
-                    $"処理が途中です（{e.State}）。同じコマンドで再開するか、'kura abort {e.HomePath}' で取り消してください"));
+                : e.IsMoving
+                    ? T($"unfinished 'kura mv' ({e.State}): run '{MvCommand(e)}' to resume, or 'kura abort {e.HomePath}'",
+                        $"'kura mv' が途中です（{e.State}）。'{MvCommand(e)}' で再開するか、'kura abort {e.HomePath}' で取り消してください")
+                    : T($"unfinished operation ({e.State}): run the same command again to resume, or 'kura abort {e.HomePath}'",
+                        $"処理が途中です（{e.State}）。同じコマンドで再開するか、'kura abort {e.HomePath}' で取り消してください"));
         else
         {
             if (!Fs.IsJunctionTo(e.HomePath, e.JunctionTarget))
@@ -776,6 +796,13 @@ public sealed class KuraEngine
         if (e.Aborting)
             throw new KuraException(T($"An abort of {e.HomePath} was interrupted. Run 'kura abort {e.HomePath}' again to finish it.",
                                       $"{e.HomePath} の取り消しが途中で止まっています。もう一度 'kura abort {e.HomePath}' を実行して完了させてください。"));
+    }
+
+    static void RequireNotMoving(Entry e)
+    {
+        if (e.IsMoving)
+            throw new KuraException(T($"'kura mv' is unfinished for {e.HomePath}. Run '{MvCommand(e)}' to finish it, or 'kura abort {e.HomePath}' to undo it.",
+                                      $"{e.HomePath} の 'kura mv' が途中です。'{MvCommand(e)}' で完了させるか、'kura abort {e.HomePath}' で取り消してください。"));
     }
 
     static void RequireNoLinkOnTheWay(string path)

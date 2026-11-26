@@ -38,8 +38,15 @@ public sealed class Sandbox : IDisposable
         Store = new EntryStore(Path.Join(Root, "store")) { MirrorToArchiveVolume = false };
     }
 
-    public KuraEngine Engine(Action<string>? fault = null, bool keep = false, bool deep = false) =>
-        new(Store, Ui, new KuraOptions { Yes = true, AllowSameVolume = true, Fault = fault, KeepArchive = keep, Deep = deep });
+    /// <param name="copyMoves">'kura mv' of the archive copies, as between volumes (everything here is on one volume).</param>
+    public KuraEngine Engine(Action<string>? fault = null, bool keep = false, bool deep = false, bool copyMoves = false) =>
+        new(Store, Ui, new KuraOptions
+        {
+            Yes = true, AllowSameVolume = true, Fault = fault, KeepArchive = keep, Deep = deep, CopyWithinVolume = copyMoves,
+        });
+
+    /// <summary>Creates (if needed) and returns a folder directly under the sandbox root.</summary>
+    public string Dir(string name) => Directory.CreateDirectory(Path.Join(Root, name)).FullName;
 
     public static Action<string> CrashAt(string point) => p => { if (p == point) throw new SimulatedCrash(p); };
 

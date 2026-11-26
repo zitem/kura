@@ -117,10 +117,14 @@ public sealed class EntryStore
         File.Move(tmp, path, overwrite: true);
     }
 
-    string? MirrorDir(Entry entry, string kind)
+    /// <summary>Removes the copy of the record from a volume that no longer holds the archive (after 'kura mv').</summary>
+    public void ForgetMirror(Entry entry, string volumeName) => TryDeleteMirror(entry, "entries", volumeName);
+
+    string? MirrorDir(Entry entry, string kind, string? volumeName = null)
     {
-        if (!MirrorToArchiveVolume || string.IsNullOrEmpty(entry.ArchiveVolume.Name)) return null;
-        string? mount = VolumeInfo.FindMountPoint(entry.ArchiveVolume.Name);
+        volumeName ??= entry.ArchiveVolume.Name;
+        if (!MirrorToArchiveVolume || string.IsNullOrEmpty(volumeName)) return null;
+        string? mount = VolumeInfo.FindMountPoint(volumeName);
         return mount is null ? null : Path.Join(mount, ".kura", kind);
     }
 
@@ -141,11 +145,11 @@ public sealed class EntryStore
         }
     }
 
-    void TryDeleteMirror(Entry entry, string kind)
+    void TryDeleteMirror(Entry entry, string kind, string? volumeName = null)
     {
         try
         {
-            string? dir = MirrorDir(entry, kind);
+            string? dir = MirrorDir(entry, kind, volumeName);
             if (dir is not null) File.Delete(Path.Join(dir, entry.Id + ".json"));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)

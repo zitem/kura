@@ -28,6 +28,20 @@ public enum EntryState
     Restored,    // done (entry retired)
 
     Aborted,     // undone (entry retired)
+
+    // kura mv <folder> <new place>: only the junction moves
+    LinkMoving,      // junction being moved from HomePath to NewHomePath (each step is checked on disk)
+
+    // kura mv <archive> <new place> on the same volume
+    ArchiveRenaming, // archive folder being renamed to the new path, then the junction retargeted
+
+    // kura mv <archive> <new place> on another volume
+    MovePlanned,     // recorded; nothing touched yet
+    MoveCopying,     // new archive folder created; copying old archive → new
+    MoveCopied,      // first copy done; the junction still leads to the old archive
+    MoveAside,       // old archive renamed to its ".moving" name (the junction leads nowhere until MoveLinked)
+    MoveSynced,      // final copy done and verified
+    MoveLinked,      // junction leads to the new archive; the old one is still to delete
 }
 
 public enum LinkStyle { VolumeGuid, DriveLetter }
@@ -86,6 +100,16 @@ public sealed class Entry
     public string JunctionTarget { get; set; } = "";
     public bool KeepArchive { get; set; }
 
+    // An unfinished 'kura mv' (all null otherwise).
+    /// <summary>Where the junction is being moved to.</summary>
+    public string? NewHomePath { get; set; }
+    /// <summary>Where the archive folder is being moved to: volume, path relative to it, junction target to write.</summary>
+    public VolumeRecord? NewArchiveVolume { get; set; }
+    public string? NewArchiveRelativePath { get; set; }
+    public string? NewJunctionTarget { get; set; }
+    /// <summary>File id of the new archive folder (the folder kura created on the other volume, or the same one when renamed).</summary>
+    public string? NewArchiveId { get; set; }
+
     public Summary? Summary { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
@@ -97,6 +121,9 @@ public sealed class Entry
 
     [JsonIgnore]
     public bool IsRestoring => State is >= EntryState.OutPlanned and < EntryState.Restored;
+
+    [JsonIgnore]
+    public bool IsMoving => State is >= EntryState.LinkMoving and <= EntryState.MoveLinked;
 
     [JsonIgnore]
     public string ShortId => Id.Length >= 8 ? Id[..8] : Id;

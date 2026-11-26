@@ -28,6 +28,8 @@ public sealed class KuraOptions
 
     /// <summary>Tests only: allow the archive on the same volume as the original.</summary>
     public bool AllowSameVolume { get; init; }
+    /// <summary>Tests only: 'kura mv' copies the archive even within one volume (as it does between volumes).</summary>
+    public bool CopyWithinVolume { get; init; }
     /// <summary>Tests only: called at named points of an operation; throwing simulates a crash there.</summary>
     public Action<string>? Fault { get; init; }
 }
