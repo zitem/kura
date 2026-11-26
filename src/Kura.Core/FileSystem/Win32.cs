@@ -110,5 +110,52 @@ internal static unsafe partial class Win32
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool AssignProcessToJobObject(SafeFileHandle job, nint process);
 
+    // ---- open-handle search (OpenHandles)
+
+    internal const int SystemExtendedHandleInformation = 64;
+    internal const int STATUS_INFO_LENGTH_MISMATCH = unchecked((int)0xC0000004);
+    internal const uint PROCESS_DUP_HANDLE = 0x0040;
+    internal const uint DUPLICATE_SAME_ACCESS = 0x2;
+
+    /// <summary>SYSTEM_HANDLE_TABLE_ENTRY_INFO_EX.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct SYSTEM_HANDLE_ENTRY
+    {
+        public nint Object;
+        public nint UniqueProcessId;
+        public nint HandleValue;
+        public uint GrantedAccess;
+        public ushort CreatorBackTraceIndex;
+        public ushort ObjectTypeIndex;
+        public uint HandleAttributes;
+        public uint Reserved;
+    }
+
+    [LibraryImport("ntdll.dll")]
+    internal static partial int NtQuerySystemInformation(int infoClass, void* buffer, int length, int* returnLength);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    internal static partial nint OpenProcess(uint access, [MarshalAs(UnmanagedType.Bool)] bool inherit, int processId);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool DuplicateHandle(nint sourceProcess, nint sourceHandle, nint targetProcess, nint* targetHandle,
+                                                 uint access, [MarshalAs(UnmanagedType.Bool)] bool inherit, uint options);
+
+    [LibraryImport("kernel32.dll")]
+    internal static partial nint GetCurrentProcess();
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool CloseHandle(nint handle);
+
+    internal const uint FILE_TYPE_DISK = 1;
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    internal static partial uint GetFileType(nint file);
+
+    [LibraryImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW", SetLastError = true)]
+    internal static partial uint GetFinalPathNameByHandle(nint file, char* buffer, uint length, uint flags);
+
     internal static string LastErrorMessage() => Marshal.GetPInvokeErrorMessage(Marshal.GetLastPInvokeError());
 }

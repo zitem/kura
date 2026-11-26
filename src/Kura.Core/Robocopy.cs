@@ -28,46 +28,76 @@ public static class Robocopy
         Prune(source, destination, ct);
 
         Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
+        string rawLog = RawLogPath(logPath);
         var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "Robocopy.exe"))
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
             CreateNoWindow = true,
-            // Console output uses the OEM code page (file names may not survive), so stdout is only
-            // read for the ASCII size column; the full log goes to a UTF-16 file via /UNILOG+.
+            // Console output is in the OEM code page even with /UNICODE (names outside it become '?'), so
+            // stdout is only read for the ASCII size column. The log keeps every name; see RawLogPath.
             StandardOutputEncoding = Encoding.Latin1,
             StandardErrorEncoding = Encoding.Latin1,
         };
-        foreach (string arg in Arguments(source, destination, logPath, unbuffered)) psi.ArgumentList.Add(arg);
+        foreach (string arg in Arguments(source, destination, rawLog, unbuffered)) psi.ArgumentList.Add(arg);
 
-        // Created before robocopy starts and disposed only after it has exited: if kura dies in between
-        // (crash, killed, console window closed), Windows closes the job handle and robocopy dies with it.
-        using var job = new KillOnCloseJob();
-        using var process = Process.Start(psi) ?? throw new KuraException("robocopy could not be started.");
-        try { job.Add(process); }
-        catch
+        try
         {
-            process.Kill(entireProcessTree: true);
-            throw;
-        }
-        using var reg = ct.Register(() => { try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { } });
-        process.ErrorDataReceived += (_, _) => { };
-        process.BeginErrorReadLine();
-
-        long files = 0, bytes = 0;
-        while (process.StandardOutput.ReadLine() is { } line)
-        {
-            if (TryParseFileLine(line, out long size))
+            // Created before robocopy starts and disposed only after it has exited: if kura dies in between
+            // (crash, killed, console window closed), Windows closes the job handle and robocopy dies with it.
+            using var job = new KillOnCloseJob();
+            using var process = Process.Start(psi) ?? throw new KuraException("robocopy could not be started.");
+            try { job.Add(process); }
+            catch
             {
-                files++;
-                bytes += size;
-                progress?.Invoke(files, bytes);
+                process.Kill(entireProcessTree: true);
+                throw;
             }
+            using var reg = ct.Register(() => { try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { } });
+            process.ErrorDataReceived += (_, _) => { };
+            process.BeginErrorReadLine();
+
+            long files = 0, bytes = 0;
+            while (process.StandardOutput.ReadLine() is { } line)
+            {
+                if (TryParseFileLine(line, out long size))
+                {
+                    files++;
+                    bytes += size;
+                    progress?.Invoke(files, bytes);
+                }
+            }
+            process.WaitForExit();
+            ct.ThrowIfCancellationRequested();
+            return new RobocopyResult(process.ExitCode, files, bytes, logPath);
         }
-        process.WaitForExit();
-        ct.ThrowIfCancellationRequested();
-        return new RobocopyResult(process.ExitCode, files, bytes, logPath);
+        finally { ConvertLog(rawLog, logPath); }
+    }
+
+    /// <summary>
+    /// Where robocopy writes its own log. Only /UNILOG (overwrite) produces real UTF-16; /UNILOG+ (append) and
+    /// /LOG write the OEM code page, which loses names outside it (Korean or emoji on a Chinese system, say).
+    /// The UTF-16 file is turned into the UTF-8 log at <paramref name="logPath"/> when robocopy is done.
+    /// </summary>
+    internal static string RawLogPath(string logPath) => logPath + ".utf16";
+
+    /// <summary>Appends the UTF-16 log to the UTF-8 one and deletes it; on failure the UTF-16 file is kept.</summary>
+    internal static void ConvertLog(string rawLog, string logPath)
+    {
+        try
+        {
+            if (!File.Exists(rawLog)) return;
+            using (var reader = new StreamReader(rawLog, Encoding.Unicode, detectEncodingFromByteOrderMarks: true))
+            using (var writer = new StreamWriter(logPath, append: true, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)))
+            {
+                char[] buffer = new char[64 * 1024];
+                int n;
+                while ((n = reader.Read(buffer, 0, buffer.Length)) > 0) writer.Write(buffer, 0, n);
+            }
+            File.Delete(rawLog);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     internal static IEnumerable<string> Arguments(string source, string destination, string logPath, bool unbuffered)
@@ -82,7 +112,7 @@ public static class Robocopy
             "/IT",             // also re-copy files whose attributes changed
             "/R:2", "/W:5",    // a couple of retries instead of the default million
             "/BYTES", "/NC", "/NDL", "/NP", "/FP",
-            "/TEE", $"/UNILOG+:{logPath}",
+            "/TEE", $"/UNILOG:{logPath}", // not /UNILOG+: see RawLogPath
         ];
         // Unbuffered writes reach the disk before robocopy reports the file done (used for the final pass,
         // right before the other copy may be deleted).

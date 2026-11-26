@@ -255,10 +255,10 @@ public sealed class KuraEngine
                         try { Directory.Move(e.HomePath, e.OldStagingPath); }
                         catch (Exception x) when (x is IOException or UnauthorizedAccessException)
                         {
-                            throw new KuraException(
-                                T($"{e.HomePath} is in use and cannot be renamed ({x.Message}).\nClose programs using it (including terminals and editors opened inside it), then run 'kura in {e.HomePath}' again. The copy is kept; only changes will be copied.",
-                                  $"{e.HomePath} が使用中のため改名できません（{x.Message}）。\n中を開いているプログラム（ターミナルやエディタを含む）を閉じてから、もう一度 'kura in {e.HomePath}' を実行してください。コピー済みの分はそのまま使い、差分だけをコピーします。"),
-                                ExitCode.Incomplete, x);
+                            throw InUse(x, e.HomePath,
+                                T($"{e.HomePath} is in use and cannot be renamed ({x.Message}).", $"{e.HomePath} が使用中のため改名できません（{x.Message}）。"),
+                                T($"Close the programs using it (including terminals and editors opened inside it), then run 'kura in {e.HomePath}' again. The copy is kept; only changes will be copied.",
+                                  $"使っているプログラム（中で開いたターミナルやエディタを含む）を閉じてから、もう一度 'kura in {e.HomePath}' を実行してください。コピー済みの分はそのまま使い、差分だけをコピーします。"));
                         }
                         Fault("in.copied.unsaved");
                         Advance(e, S.InAside);
@@ -452,10 +452,11 @@ public sealed class KuraEngine
                         try { Directory.Move(archive, aside); }
                         catch (Exception x) when (x is IOException or UnauthorizedAccessException)
                         {
-                            throw new KuraException(
-                                T($"Files in {archive} are in use (perhaps opened through {e.HomePath}) ({x.Message}).\nClose the programs using them, then run 'kura out {e.HomePath}' again. Nothing was changed; the copy made so far is kept.",
-                                  $"{archive} のファイルが使用中です（{e.HomePath} 経由で開かれているかもしれません）（{x.Message}）。\n使っているプログラムを閉じてから、もう一度 'kura out {e.HomePath}' を実行してください。何も変更していません。ここまでのコピーはそのまま使います。"),
-                                ExitCode.Incomplete, x);
+                            throw InUse(x, archive,
+                                T($"Files in {archive} are in use (perhaps opened through {e.HomePath}) ({x.Message}).",
+                                  $"{archive} のファイルが使用中です（{e.HomePath} 経由で開かれているかもしれません）（{x.Message}）。"),
+                                T($"Close the programs using them, then run 'kura out {e.HomePath}' again. Nothing was changed; the copy made so far is kept.",
+                                  $"使っているプログラムを閉じてから、もう一度 'kura out {e.HomePath}' を実行してください。何も変更していません。ここまでのコピーはそのまま使います。"));
                         }
                         Fault("out.copied.unsaved");
                         Advance(e, S.OutAside);
@@ -629,7 +630,13 @@ public sealed class KuraEngine
         {
             if (!IsFolder(e.OldStagingPath, e.HomeId) || Fs.Exists(e.HomePath)) throw Inconsistent(e);
             _ui.Step(T($"Renaming {Path.GetFileName(e.OldStagingPath)} back to {e.HomePath}", $"{Path.GetFileName(e.OldStagingPath)} を {e.HomePath} に戻します"));
-            Directory.Move(e.OldStagingPath, e.HomePath);
+            try { Directory.Move(e.OldStagingPath, e.HomePath); }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException)
+            {
+                throw InUse(x, e.OldStagingPath,
+                    T($"{e.OldStagingPath} is in use and cannot be renamed back ({x.Message}).", $"{e.OldStagingPath} が使用中のため元の名前に戻せません（{x.Message}）。"),
+                    T($"Close the programs using it, then run 'kura abort {e.HomePath}' again.", $"使っているプログラムを閉じてから、もう一度 'kura abort {e.HomePath}' を実行してください。"));
+            }
         }
         Fault("abort.in.home-back");
 
@@ -668,7 +675,13 @@ public sealed class KuraEngine
         {
             if (!IsFolder(aside, e.ArchiveId) || Fs.Exists(archive)) throw Inconsistent(e);
             _ui.Step(T($"Renaming {Path.GetFileName(aside)} back to {archive}", $"{Path.GetFileName(aside)} を {archive} に戻します"));
-            Directory.Move(aside, archive);
+            try { Directory.Move(aside, archive); }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException)
+            {
+                throw InUse(x, aside,
+                    T($"{aside} is in use and cannot be renamed back ({x.Message}).", $"{aside} が使用中のため元の名前に戻せません（{x.Message}）。"),
+                    T($"Close the programs using it, then run 'kura abort {e.HomePath}' again.", $"使っているプログラムを閉じてから、もう一度 'kura abort {e.HomePath}' を実行してください。"));
+            }
         }
         Fault("abort.out.archive-back");
 
@@ -890,8 +903,57 @@ public sealed class KuraEngine
         _ui.EndProgress();
         if (errors.Count > 0)
             throw new KuraException(partialFailureMessage + "\n  " + string.Join("\n  ", errors.Take(10)) +
-                                    (errors.Count > 10 ? $"\n  … (+{errors.Count - 10})" : ""), ExitCode.Incomplete);
+                                    (errors.Count > 10 ? $"\n  … (+{errors.Count - 10})" : "") + WhoHasOpen(path), ExitCode.Incomplete);
     }
+
+    /// <summary>A rename Windows refused: the problem, which programs have something open inside, what to do next.</summary>
+    KuraException InUse(Exception x, string folder, string problem, string next) =>
+        new(problem + WhoHasOpen(folder) + "\n" + next, ExitCode.Incomplete, x);
+
+    /// <summary>Lines naming the programs that have files or folders open inside <paramref name="folder"/>.</summary>
+    string WhoHasOpen(string folder)
+    {
+        if (!Fs.Exists(folder)) return "";
+        _ui.Step(T("Looking for programs that have something open inside it", "中を開いているプログラムを探しています"));
+        OpenHandleReport report;
+        try { report = OpenHandles.Under(folder, TimeSpan.FromSeconds(30)); }
+        catch (Exception x) when (x is not OutOfMemoryException) { return ""; } // only an explanation: never hide the real error
+        var lines = new List<string>();
+        if (report.Holders.Count > 0)
+        {
+            lines.Add(T("These programs have files or folders open inside it:", "次のプログラムが中のファイルやフォルダを開いています:"));
+            foreach (var h in report.Holders.Take(8))
+            {
+                string more = h.Paths.Count > 1 ? T($"  (+{h.Paths.Count - 1} more)", $"  ほか {h.Paths.Count - 1} 件") : "";
+                lines.Add($"  {h.ProcessName} (PID {h.ProcessId})  {h.Paths[0]}{more}");
+                if (HolderHint(h.ProcessName) is { } hint) lines.Add("      → " + hint);
+            }
+            if (report.Holders.Count > 8) lines.Add($"  … (+{report.Holders.Count - 8})");
+        }
+        else
+        {
+            lines.Add(T("No program with something open inside it was found. Common causes: Explorer (restart it in Task Manager), " +
+                        "TortoiseSVN/TortoiseGit's status cache (TSVNCache.exe / TGitCache.exe), a virus scan or the search indexer (wait a little).",
+                        "中を開いているプログラムは見つかりませんでした。よくある原因: エクスプローラー（タスクマネージャーで再起動）、" +
+                        "TortoiseSVN / TortoiseGit の状態キャッシュ（TSVNCache.exe / TGitCache.exe）、ウイルス対策や検索インデクサーのスキャン（少し待つ）。"));
+            if (report.ProcessesNotInspected > 0 && !Environment.IsPrivilegedProcess)
+                lines.Add(T($"{report.ProcessesNotInspected} programs of other users or services were not inspected; run kura as administrator to include them.",
+                            $"他のユーザーやサービスの {report.ProcessesNotInspected} 個のプログラムは調べていません。管理者として実行すると含めて調べます。"));
+        }
+        if (!report.Complete) lines.Add(T("(The search did not finish; the list may be incomplete.)", "（調べきれなかったため、一覧は不完全かもしれません。）"));
+        return "\n" + string.Join("\n", lines);
+    }
+
+    static string? HolderHint(string processName) => processName.ToLowerInvariant() switch
+    {
+        "explorer" => T("Explorer: close windows showing the folder, or restart \"Windows Explorer\" in Task Manager.",
+                        "エクスプローラー: そのフォルダを表示しているウィンドウを閉じるか、タスクマネージャーで「エクスプローラー」を再起動してください。"),
+        "tsvncache" or "tgitcache" => T("TortoiseSVN/TortoiseGit status cache: end it in Task Manager (it starts again by itself when needed).",
+                                        "TortoiseSVN / TortoiseGit の状態キャッシュ: タスクマネージャーで終了してください（必要になれば自動で起動します）。"),
+        "searchindexer" or "searchprotocolhost" or "searchfilterhost" => T("Windows Search indexing: wait a little, then try again.",
+                                                                            "Windows Search の索引作成: 少し待ってからやり直してください。"),
+        _ => null,
+    };
 
     void Advance(Entry e, S state)
     {

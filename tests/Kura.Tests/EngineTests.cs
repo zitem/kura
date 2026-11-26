@@ -178,6 +178,8 @@ public class EngineTests
             ex = Assert.Throws<KuraException>(() => sb.Engine().In(sb.Home, sb.ArchiveParent));
 
         Assert.Equal(ExitCode.Incomplete, ex.Code);
+        Assert.Contains($"(PID {Environment.ProcessId})", ex.Message); // names the program holding the file
+        Assert.Contains("readme.txt", ex.Message);
         Assert.Equal(EntryState.InCopied, sb.ActiveEntry()!.State);
         Assert.Equal(before, Sandbox.Snapshot(sb.Home)); // untouched and usable
 
@@ -306,6 +308,7 @@ public class EngineTests
             ex = Assert.Throws<KuraException>(() => sb.Engine().Out(sb.Home));
 
         Assert.Equal(ExitCode.Incomplete, ex.Code);
+        Assert.Contains($"(PID {Environment.ProcessId})", ex.Message); // found through the junction, under the archive path
         Assert.Equal(EntryState.OutCopied, sb.ActiveEntry()!.State);
         Assert.True(Fs.IsJunctionTo(sb.Home, entry.JunctionTarget), "the junction must still be in place");
         Assert.Equal(entry.ArchiveId, Fs.FileId(sb.Archive));

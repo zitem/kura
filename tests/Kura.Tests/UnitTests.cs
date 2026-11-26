@@ -29,6 +29,62 @@ public class UnitTests
         Assert.DoesNotContain("/PURGE", args);
         Assert.DoesNotContain("/J", args);
         Assert.Contains("/J", Robocopy.Arguments(@"C:\a", @"D:\b", @"C:\log.txt", unbuffered: true));
+        Assert.Contains(@"/UNILOG:C:\log.txt", args); // /UNILOG+ writes the OEM code page, not UTF-16
+    }
+
+    [Fact]
+    public void Robocopy_log_is_utf8_and_keeps_names_outside_the_oem_code_page()
+    {
+        string root = Path.Join(Path.GetTempPath(), "kura-tests", Guid.NewGuid().ToString("N")[..12]);
+        string src = Path.Join(root, "src"), dst = Path.Join(root, "dst"), log = Path.Join(root, "logs", "copy.log");
+        string[] names = ["한글.txt", "😀.txt", "äöü.txt", "日本語.txt", "中文.txt"];
+        Directory.CreateDirectory(src);
+        Directory.CreateDirectory(dst);
+        foreach (string name in names) File.WriteAllText(Path.Join(src, name), name);
+        try
+        {
+            var result = Robocopy.Sync(src, dst, log, unbuffered: false);
+            Assert.True(result.Succeeded, $"exit code {result.ExitCode}");
+            Assert.Equal(names.Length, result.FilesCopied);
+            Assert.False(File.Exists(Robocopy.RawLogPath(log)), "the UTF-16 log must have been converted");
+            byte[] bytes = File.ReadAllBytes(log);
+            string text = new System.Text.UTF8Encoding(false, throwOnInvalidBytes: true).GetString(bytes); // throws if not UTF-8
+            foreach (string name in names) Assert.Contains(name, text);
+        }
+        finally { SafeDelete.DeleteTree(root); }
+    }
+
+    [Fact]
+    public void Open_handle_search_names_the_programs_holding_a_folder()
+    {
+        string root = Path.Join(Path.GetTempPath(), "kura-tests", Guid.NewGuid().ToString("N")[..12]);
+        string held = Path.Join(root, "held"), sub = Path.Join(held, "sub"), other = Path.Join(root, "other");
+        Directory.CreateDirectory(sub);
+        Directory.CreateDirectory(other);
+        // Another process whose current directory is inside (it keeps a handle to it), and a file of our own.
+        var child = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+            Path.Combine(Environment.SystemDirectory, "ping.exe"), "-n 60 127.0.0.1")
+        { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, WorkingDirectory = sub })!;
+        try
+        {
+            using var mine = new FileStream(Path.Join(held, "open.txt"), FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite);
+            using var elsewhere = new FileStream(Path.Join(other, "x.txt"), FileMode.Create);
+            var report = OpenHandles.Under(held, TimeSpan.FromSeconds(60));
+
+            Assert.True(report.Complete);
+            var ping = Assert.Single(report.Holders, h => h.ProcessId == child.Id);
+            Assert.Equal("PING", ping.ProcessName.ToUpperInvariant());
+            Assert.Contains(sub, ping.Paths, StringComparer.OrdinalIgnoreCase);
+            var self = Assert.Single(report.Holders, h => h.ProcessId == Environment.ProcessId);
+            Assert.Contains(Path.Join(held, "open.txt"), self.Paths, StringComparer.OrdinalIgnoreCase);
+            Assert.DoesNotContain(self.Paths, p => p.StartsWith(other, StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            child.Kill();
+            child.WaitForExit();
+            SafeDelete.DeleteTree(root);
+        }
     }
 
     [Fact]

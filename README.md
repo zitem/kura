@@ -59,12 +59,21 @@ Every command shows its plan and asks before changing anything.
 ### What `kura in D:\f F:\` does
 
 1. Copies `D:\f` → `F:\f` (`D:\f` stays usable meanwhile).
-2. Renames `D:\f` to `D:\f.kura-xxxxxxxx.old`. If a program still uses the folder, kura stops here and tells you; close it and run the command again.
+2. Renames `D:\f` to `D:\f.kura-xxxxxxxx.old`. If a program still uses the folder, kura stops here and names the programs that have something open inside it; close them and run the command again.
 3. Copies what changed during step 1, then verifies `F:\f` against the original.
 4. Creates the junction `D:\f` → `F:\f`.
 5. Deletes `D:\f.kura-xxxxxxxx.old`.
 
 `kura out D:\f` is the mirror image: copy back to `D:\f.kura-xxxxxxxx.new`, remove the junction, copy what changed, verify, rename into place, delete `F:\f`.
+
+### When the folder is "in use"
+
+Windows refuses to rename a folder while any program has a file or folder inside it open. kura then lists those programs (it finds your own programs without elevation; run it as administrator to include services and other users). The usual ones:
+
+- **Explorer** — a window showing the folder, a preview, or a leftover handle. Close the window, or restart "Windows Explorer" in Task Manager.
+- **TortoiseSVN / TortoiseGit** status cache (`TSVNCache.exe`, `TGitCache.exe`) — end it in Task Manager; it starts again by itself.
+- A terminal or editor opened inside the folder.
+- A virus scan or the search indexer — wait a little.
 
 ### Exit codes
 
@@ -88,7 +97,7 @@ Every command shows its plan and asks before changing anything.
 
 ## Where kura keeps its records
 
-`%LOCALAPPDATA%\kura` (override with `KURA_HOME`): one JSON file per archived folder plus robocopy logs. A copy of each record is also written to `\.kura` on the archive drive, so the drive describes its own contents.
+`%LOCALAPPDATA%\kura` (override with `KURA_HOME`): one JSON file per archived folder plus robocopy logs (`logs\`, UTF-8; while robocopy runs, its log is the UTF-16 file next to it). A copy of each record is also written to `\.kura` on the archive drive, so the drive describes its own contents.
 
 ## Building
 
