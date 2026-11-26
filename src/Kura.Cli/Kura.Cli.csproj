@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>kura</AssemblyName>
+    <RootNamespace>Kura.Cli</RootNamespace>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <StackTraceSupport>false</StackTraceSupport>
+    <!-- AOT/trim analyzers on every build; the native compiler only runs on publish. -->
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableSingleFileAnalyzer>true</EnableSingleFileAnalyzer>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(_IsPublishing)' == 'true'">
+    <PublishAot>true</PublishAot>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Kura.Core\Kura.Core.csproj" />
+    <InternalsVisibleTo Include="Kura.Tests" />
+  </ItemGroup>
+</Project>

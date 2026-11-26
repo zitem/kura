@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Kura.Cli/Kura.Cli.csproj" />
+    <Project Path="src/Kura.Core/Kura.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Kura.Tests/Kura.Tests.csproj" />
+  </Folder>
+</Solution>
