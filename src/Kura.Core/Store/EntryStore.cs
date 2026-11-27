@@ -61,6 +61,19 @@ public sealed class EntryStore
         }
     }
 
+    /// <summary>The lock, or null while another kura operation holds it.</summary>
+    public IDisposable? TryAcquireLock()
+    {
+        try
+        {
+            return new FileStream(Path.Join(Root, "kura.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+    }
+
     public List<Entry> LoadActive()
     {
         var list = new List<Entry>();

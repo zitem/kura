@@ -142,8 +142,10 @@ public sealed partial class KuraEngine
             }
             Fault("link.unlinked");
 
+            var homeVolume = VolumeInfo.Of(Path.GetDirectoryName(to)!);
             e.HomePath = to;
-            e.HomeVolumeName = VolumeInfo.Of(Path.GetDirectoryName(to)!).Name;
+            e.HomeVolumeName = homeVolume.Name;
+            e.HomeRelativePath = Path.GetRelativePath(homeVolume.MountPoint, to);
             e.OldStagingPath = $"{to}.kura-{e.ShortId}.old";
             e.NewStagingPath = $"{to}.kura-{e.ShortId}.new";
             ClearMove(e);
@@ -513,13 +515,13 @@ public sealed partial class KuraEngine
     // ------------------------------------------------------------------------ helpers
 
     /// <summary>The entry whose folder (junction) or archive folder is <paramref name="path"/>.</summary>
-    Entry? FindEntry(string path) => _store.LoadActive().FirstOrDefault(e =>
+    Entry? FindEntry(string path) => Entries(save: true).FirstOrDefault(e =>
         e.HomePath.Equals(path, StringComparison.OrdinalIgnoreCase) ||
         (TryArchivePath(e) is { } archive && archive.Equals(path, StringComparison.OrdinalIgnoreCase)));
 
     KuraException NotManaged(string path)
     {
-        foreach (var e in _store.LoadActive())
+        foreach (var e in Entries(save: false))
         {
             string? archive = TryArchivePath(e);
             if (archive is null && Path.Join(e.ArchiveVolume.LastMountPoint, e.ArchiveRelativePath).Equals(path, StringComparison.OrdinalIgnoreCase))
@@ -555,7 +557,7 @@ public sealed partial class KuraEngine
     /// <summary>Refuses paths that are, contain or lie inside anything another entry uses.</summary>
     void RequireNoOverlap(string? selfId, params string[] paths)
     {
-        foreach (var other in _store.LoadActive())
+        foreach (var other in Entries(save: false))
         {
             if (other.Id == selfId) continue;
             foreach (string used in UsedPaths(other))

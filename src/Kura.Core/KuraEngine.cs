@@ -55,7 +55,7 @@ public sealed partial class KuraEngine
     {
         using var _ = _store.AcquireLock();
         string home = Fs.Normalize(homeArg);
-        var existing = _store.FindByHome(home);
+        var existing = FindByHome(home);
         if (existing is not null)
         {
             RequireNotAborting(existing);
@@ -95,6 +95,7 @@ public sealed partial class KuraEngine
             State = S.InPlanned,
             HomePath = plan.Home,
             HomeVolumeName = plan.HomeVolume.Name,
+            HomeRelativePath = Path.GetRelativePath(plan.HomeVolume.MountPoint, plan.Home),
             HomeId = plan.HomeId,
             OldStagingPath = $"{plan.Home}.kura-{shortId}.old",
             NewStagingPath = $"{plan.Home}.kura-{shortId}.new",
@@ -352,7 +353,7 @@ public sealed partial class KuraEngine
     {
         using var _ = _store.AcquireLock();
         string home = Fs.Normalize(homeArg);
-        var e = _store.FindByHome(home)
+        var e = FindByHome(home)
             ?? throw new KuraException(T($"{home} is not managed by kura ('kura ls' lists what is).", $"{home} は kura の管理対象ではありません（'kura ls' で一覧できます）。"));
         RequireNotAborting(e);
         RequireNotMoving(e);
@@ -732,15 +733,18 @@ public sealed partial class KuraEngine
 
     // ======================================================================== kura ls / check
 
-    public List<EntryStatus> List() => _store.LoadActive().Select(e => Inspect(e, false, default)).ToList();
+    public List<EntryStatus> List() => EntriesForReading().Select(e => Inspect(e, false, default)).ToList();
 
     public EntryStatus Check(string homeArg, bool full, CancellationToken ct = default)
     {
         string home = Fs.Normalize(homeArg);
-        var e = _store.FindByHome(home)
-            ?? throw new KuraException(T($"{home} is not managed by kura.", $"{home} は kura の管理対象ではありません。"));
+        var e = EntriesForReading().FirstOrDefault(x => x.HomePath.Equals(home, StringComparison.OrdinalIgnoreCase))
+            ?? throw new KuraException(T($"{home} is not managed by kura ('kura ls' lists what is).", $"{home} は kura の管理対象ではありません（'kura ls' で一覧できます）。"));
         return Inspect(e, full, ct);
     }
+
+    public List<EntryStatus> CheckAll(bool full, CancellationToken ct = default) =>
+        EntriesForReading().Select(e => Inspect(e, full, ct)).ToList();
 
     EntryStatus Inspect(Entry e, bool full, CancellationToken ct)
     {

@@ -114,9 +114,7 @@ internal static class Program
                 return PrintList(engine.List(), a.Json, ui);
             case "check":
                 Expect(a, 0, 1, "kura check [<folder>]");
-                var statuses = a.Paths.Count == 1
-                    ? [engine.Check(a.Paths[0], a.Full, ct)]
-                    : store.LoadActive().Select(e => engine.Check(e.HomePath, a.Full, ct)).ToList();
+                List<EntryStatus> statuses = a.Paths.Count == 1 ? [engine.Check(a.Paths[0], a.Full, ct)] : engine.CheckAll(a.Full, ct);
                 return PrintCheck(statuses, a.Json, ui);
             default:
                 throw CliArgs.Usage($"Unknown command: {a.Command}", $"不明なコマンド: {a.Command}");

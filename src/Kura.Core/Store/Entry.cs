@@ -80,6 +80,11 @@ public sealed class Entry
     /// <summary>The original location; after archiving, a junction lives here.</summary>
     public string HomePath { get; set; } = "";
     public string HomeVolumeName { get; set; } = "";
+    /// <summary>
+    /// <see cref="HomePath"/> relative to its volume's mount point, so a changed drive letter of that volume is
+    /// followed. Null in records written before kura kept it; filled in on first use.
+    /// </summary>
+    public string? HomeRelativePath { get; set; }
     /// <summary>File id of the original home folder (kept through the rename to <see cref="OldStagingPath"/>).</summary>
     public string HomeId { get; set; } = "";
     public string OldStagingPath { get; set; } = "";

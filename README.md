@@ -27,7 +27,7 @@ Concretely:
 - **Every step is recorded.** If the power fails, the drive is unplugged or you press Ctrl+C, running the same command again continues where it stopped; `kura abort` undoes it instead. Nothing is rolled back automatically behind your back.
 - **It only deletes what it created.** Before deleting a folder, kura checks its NTFS file id against its record, so it never deletes a folder that merely has the same name.
 - **Read-only files, hidden files, junctions and symlinks survive.** Links inside the folder are copied as links, never followed. Read-only files (e.g. `.git/objects`) are deleted correctly — in FreeMove this exact case could delete data on both sides during a failed restore.
-- **Drive letters may change.** The junction points at the archive volume's id (`\\?\Volume{…}`), not at `F:`. Use `--by-letter` if a program insists on a letter.
+- **Drive letters may change.** The junction points at the archive volume's id (`\\?\Volume{…}`), not at `F:`, and kura's records find both drives by their volume ids: if the folder's drive or the archive drive gets another letter, nothing needs to be done (`kura ls` shows the new paths). Use `--by-letter` if a program insists on a letter; such a junction breaks when the archive's letter changes.
 - **Changes made during a long copy are not lost.** After the first copy the original is renamed (which fails if anything still has it open), then what changed meanwhile is copied again before verifying.
 
 ## Install
