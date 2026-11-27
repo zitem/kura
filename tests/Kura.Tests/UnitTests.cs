@@ -106,6 +106,29 @@ public class UnitTests
     }
 
     [Fact]
+    public void Saving_a_record_waits_out_a_scanner_that_has_it_open()
+    {
+        // Seen on CI: a virus scanner opened the freshly written record, and replacing it failed with a
+        // sharing violation in the middle of an operation.
+        string root = Path.Join(Path.GetTempPath(), "kura-tests", Guid.NewGuid().ToString("N")[..12]);
+        var store = new Kura.Store.EntryStore(root) { MirrorToArchiveVolume = false };
+        var entry = new Kura.Store.Entry { Id = Guid.NewGuid().ToString("N") };
+        try
+        {
+            store.Save(entry, "first");
+            string path = Path.Join(store.EntriesDir, entry.Id + ".json");
+            var scanner = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read); // no FILE_SHARE_DELETE
+            var release = Task.Run(async () => { await Task.Delay(400); scanner.Dispose(); });
+
+            store.Save(entry, "second");
+
+            release.Wait();
+            Assert.Equal("second", Assert.Single(store.LoadActive()).History[^1].Event);
+        }
+        finally { SafeDelete.DeleteTree(root); }
+    }
+
+    [Fact]
     public void Prune_removes_links_and_extras_without_following_links()
     {
         string root = Path.Join(Path.GetTempPath(), "kura-tests", Guid.NewGuid().ToString("N")[..12]);

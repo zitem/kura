@@ -114,7 +114,7 @@ public sealed class EntryStore
         string from = Path.Join(EntriesDir, entry.Id + ".json");
         string to = Path.Join(HistoryDir, $"{entry.Id}-{DateTimeOffset.Now:yyyyMMddHHmmss}.json");
         WriteAtomic(to, entry);
-        File.Delete(from);
+        Retry(() => File.Delete(from));
         Mirror(entry, "history");
         TryDeleteMirror(entry, "entries");
     }
@@ -122,12 +122,35 @@ public sealed class EntryStore
     static void WriteAtomic(string path, Entry entry)
     {
         string tmp = path + ".tmp";
-        using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+        Retry(() =>
         {
+            using var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None);
             JsonSerializer.Serialize(fs, entry, KuraJsonContext.Default.Entry);
             fs.Flush(flushToDisk: true);
+        });
+        Retry(() => File.Move(tmp, path, overwrite: true));
+    }
+
+    /// <summary>
+    /// Virus scanners and indexers open freshly written files for a moment, and replacing or deleting such a
+    /// file fails with a sharing violation meanwhile. A record write must not stop an operation for that, so it
+    /// is retried for a few seconds.
+    /// </summary>
+    static void Retry(Action action)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                action();
+                return;
+            }
+            catch (Exception e) when (attempt < 10 &&
+                                      e is UnauthorizedAccessException or IOException and not (FileNotFoundException or DirectoryNotFoundException))
+            {
+                Thread.Sleep(Math.Min(50 << (attempt - 1), 1000)); // 50 ms … 1 s, about 5 s in all
+            }
         }
-        File.Move(tmp, path, overwrite: true);
     }
 
     /// <summary>Removes the copy of the record from a volume that no longer holds the archive (after 'kura mv').</summary>
